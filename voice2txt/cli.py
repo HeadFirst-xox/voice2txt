@@ -17,14 +17,18 @@ import signal
 import struct
 import subprocess
 import argparse
+from pathlib import Path
+
+from voice2txt.net import disable_proxy_env
+
+disable_proxy_env()
 
 import dashscope
 from dashscope.audio.asr import Recognition, RecognitionCallback, RecognitionResult
 
-from voice2txt.polish import polish_text
+from voice2txt.polish import POLISH_MODEL, polish_text
 
 IS_WINDOWS = sys.platform == "win32"
-MIC_RATE = 48000
 TARGET_RATE = 16000
 CHANNELS = 1
 
@@ -34,6 +38,7 @@ pa_instance = None  # PyAudio 实例 (仅 Windows)
 output_file = None
 final_texts: list[str] = []
 enable_polish = False
+polish_model = POLISH_MODEL
 
 
 def safe_print(*args, **kwargs):
@@ -81,24 +86,26 @@ def open_mic():
         safe_print(f"麦克风已就绪 (pyaudio {TARGET_RATE}Hz)，开始说话吧... (Ctrl+C 停止)\n")
     else:
         mic_stream = subprocess.Popen(
-            ["pw-record", "--format", "s16", "--rate", str(MIC_RATE),
+            ["pw-record", "--format", "s16", "--rate", str(TARGET_RATE),
              "--channels", str(CHANNELS), "-"],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         )
-        safe_print(f"麦克风已就绪 ({MIC_RATE}Hz -> {TARGET_RATE}Hz)，开始说话吧... (Ctrl+C 停止)\n")
+        safe_print(f"麦克风已就绪 (pw-record {TARGET_RATE}Hz)，开始说话吧... (Ctrl+C 停止)\n")
 
 
 def read_mic() -> bytes:
-    """从麦克风读取一帧 PCM16 数据（已降采样到 TARGET_RATE）"""
+    """从麦克风读取一帧 PCM16 数据"""
     if IS_WINDOWS:
         chunk = int(TARGET_RATE * 0.1)
         return mic_stream.read(chunk, exception_on_overflow=False)
     else:
-        chunk_bytes = int(MIC_RATE * 0.1) * 2
+        chunk_bytes = int(TARGET_RATE * 0.1) * 2
         data = mic_stream.stdout.read(chunk_bytes)
         if not data:
             return b""
-        return downsample_pcm16(data, MIC_RATE, TARGET_RATE)
+        if len(data) % 2:
+            data = data[:-1]
+        return data
 
 
 def close_mic():
@@ -141,7 +148,7 @@ class RealtimeCallback(RecognitionCallback):
 
     def on_event(self, result: RecognitionResult) -> None:
         sentence = result.get_sentence()
-        if "text" not in sentence:
+        if not isinstance(sentence, dict) or "text" not in sentence:
             return
 
         text = sentence["text"]
@@ -181,7 +188,7 @@ def signal_handler(sig, frame):
         if enable_polish:
             raw = "".join(final_texts)
             safe_print("\n正在润色...")
-            polished = polish_text(raw, dashscope.api_key)
+            polished = polish_text(raw, dashscope.api_key, model=polish_model)
             safe_print(f"\n润色结果:\n   {polished}")
             if output_file:
                 output_file.write(f"\n--- 润色结果 ---\n{polished}\n")
@@ -192,7 +199,7 @@ def signal_handler(sig, frame):
 
 
 def main():
-    global recognition, output_file, enable_polish
+    global recognition, output_file, enable_polish, polish_model
 
     parser = argparse.ArgumentParser(description="麦克风实时语音转文字工具")
     parser.add_argument(
@@ -220,9 +227,18 @@ def main():
         action="store_true",
         help="停止录音后使用 LLM 润色识别文本（去口头禅、去重复、通顺语序）",
     )
+    parser.add_argument(
+        "--polish-model",
+        default=POLISH_MODEL,
+        help=f"润色模型 (默认: {POLISH_MODEL})",
+    )
     args = parser.parse_args()
 
     api_key = args.api_key or os.environ.get("DASHSCOPE_API_KEY")
+    if not api_key:
+        key_file = Path(__file__).resolve().parent.parent / ".dashscope_api_key"
+        if key_file.is_file():
+            api_key = key_file.read_text(encoding="utf-8").strip()
     if not api_key:
         safe_print("请设置 API Key:")
         safe_print("   export DASHSCOPE_API_KEY='sk-xxx'")
@@ -235,6 +251,7 @@ def main():
     )
 
     enable_polish = args.polish
+    polish_model = args.polish_model
 
     if args.output:
         output_file = open(args.output, "a", encoding="utf-8")
@@ -244,7 +261,7 @@ def main():
     safe_print(f"模型: {args.model}")
     safe_print(f"录音后端: {backend}")
     if enable_polish:
-        safe_print("润色: 已启用 (qwen-turbo-latest)")
+        safe_print(f"润色: 已启用 ({polish_model})")
     safe_print(f"输出采样率: {TARGET_RATE}Hz, 格式: PCM, 单声道")
     safe_print("-" * 50)
 
@@ -253,8 +270,12 @@ def main():
         model=args.model,
         format="pcm",
         sample_rate=TARGET_RATE,
-        semantic_punctuation_enabled=args.semantic_punctuation,
         callback=callback,
+        **({"intermediate_result_enabled": True,
+            "disfluency_removal_enabled": False,
+            "vad_model": "near_meeting_16k"}
+           if args.model == "qwen-audio-3.1-asr-flash-message"
+           else {"semantic_punctuation_enabled": args.semantic_punctuation}),
     )
 
     recognition.start()

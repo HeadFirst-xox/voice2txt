@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=语音转文字
+Name[en]=Voice2txt
+Comment=Qwen 语音识别与智能润色
+Exec=/home/aex/github/voice2txt/.venv/bin/python /home/aex/github/voice2txt/scripts/desktop_launcher.py
+Path=/home/aex/github/voice2txt
+Icon=/home/aex/github/voice2txt/assets/voice2txt.png
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=voice;speech;transcribe;语音;录音;转文字;
+StartupWMClass=voice2txt
+StartupNotify=false

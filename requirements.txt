@@ -1,5 +1,6 @@
-dashscope>=1.23.1
-pyaudio
-gradio>=4.0
+dashscope>=2.0.2,<3
+pyaudio; sys_platform == "win32"
+gradio==6.15.1
 numpy
 starlette>=0.40.0,<0.47.0
+imageio-ffmpeg>=0.7.0,<1

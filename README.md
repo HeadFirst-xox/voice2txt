@@ -1,13 +1,15 @@
 # 🎙️ voice2txt — 语音转文字工具
 
-基于阿里云百炼 [Fun-ASR](https://help.aliyun.com/zh/model-studio/developer-reference/funasr-real-time-speech-recognition) 实时语音识别 API，支持 CLI 命令行和 Gradio WebUI 两种使用方式。
+基于阿里云百炼 [Qwen-Audio-3.1-ASR-Flash-Message](https://help.aliyun.com/zh/model-studio/qwen-audio-3-1-asr-flash-message) 实时语音识别 API，支持 CLI 命令行和 Gradio WebUI 两种使用方式。
 
 ## 功能特性
 
 - **上传音频文件识别** — 支持 wav / mp3 / m4a / flac 等格式（需要 ffmpeg）
 - **浏览器麦克风录音** — 在 WebUI 中直接录音并识别
 - **实时流式识别** — 使用系统麦克风边说边转文字
-- **LLM 文本润色** — 通过 qwen-turbo 去除口头禅、修正语序
+- **全局按住说上屏（Linux X11）** — 按住计算器键（`XF86Calculator`，可自定义）说话，松开后自动润色并粘贴进当前焦点输入框
+- **LLM 文本润色** — 默认通过 `qwen4-35b-a3b`（关闭深度思考，支持切换 `qwen-flash` / `deepseek-v4.1-flash` 等）去除口头禅、修正语序，保留自然口语与专业术语；ASR 原生润色关闭
+- **直连绕过代理** — 自动清除代理环境变量并使用空代理连接，避免 DashScope WebSocket/润色请求误走 VPN/代理
 - **后台运行** — 支持守护进程模式，空闲自动关闭
 - **跨平台** — 对外用法一致，底层按平台走各自成熟路径（见下文）
 
@@ -16,7 +18,7 @@
 ### 共用（所有平台）
 
 - Python 3.10+
-- [ffmpeg](https://ffmpeg.org/)（**上传音频** Tab 转码需要；仅用浏览器录音/实时识别可不装）
+- 音频转码优先使用系统 [ffmpeg](https://ffmpeg.org/)，未安装时使用依赖 `imageio-ffmpeg` 自带的可执行文件
 - 阿里云百炼 [API Key](https://bailian.console.aliyun.com/)
 
 ### 按平台额外安装
@@ -40,7 +42,7 @@
 
 | 模块 | 说明 |
 |------|------|
-| DashScope / Fun-ASR | 语音识别 API |
+| DashScope / Qwen ASR | 语音识别 API |
 | `polish.py` | LLM 润色 |
 | Gradio WebUI | 界面、复制到剪贴板 |
 | `start.py` | 启停命令语义（`start` / `stop` / `open` / `toggle`） |
@@ -113,6 +115,9 @@ $env:DASHSCOPE_API_KEY="sk-xxx"
 
 也可以在 WebUI 界面中直接填写，或通过 `--api-key` 参数传入。
 
+WebUI 会将密钥保存至仓库根目录 `.dashscope_api_key`，CLI 也可读取此文件。
+该文件已被 Git 忽略；Linux 下权限为 `600`。不要将真实密钥写入源码或提交。
+
 ### WebUI 模式
 
 **日常推荐（双平台相同命令）：**
@@ -137,7 +142,29 @@ python -m voice2txt.webui --port 8080
 
 Windows 也可：`.\scripts\start.ps1` · Linux/macOS：`./scripts/start.sh`（参数同 `start.py`，如 `stop`、`open`）
 
-启动后访问 http://localhost:7860 。界面默认 **⚡ 实时识别** 页：停止录音后可自动复制润色结果，便于粘贴到 AI 对话；复制时会去掉底部耗时统计行。
+启动后访问 http://localhost:7860 （仅监听本机）。界面默认 **⚡ 实时识别** 页：停止录音后可自动复制润色结果，便于粘贴到 AI 对话；复制时会去掉底部耗时统计行。
+
+本地 `.venv` 部署可运行 `bash scripts/start.sh start --idle-timeout 0` 持续后台运行，
+`bash scripts/start.sh status` 查看状态，`bash scripts/start.sh stop` 停止。
+
+Ubuntu 桌面启动器：点击「语音转文字」图标，自动启动服务并使用 Chrome 独立窗口打开。
+重复点击只会打开页面，不会关闭服务。关闭窗口后服务继续运行，可通过上述 stop 命令停止。
+启动器模板在 `scripts/voice2txt.desktop`，安装至 `~/.local/share/applications/` 后可固定到快捷栏；
+迁移项目目录时需同步修改其中的 `Exec` 和 `Path`。
+
+### 全局按住说模式（Linux X11）
+
+支持在 IDE、飞书、浏览器、终端等任意输入框中按住快捷键说话，松开后自动润色并粘贴上屏（无需打开 WebUI）：
+
+```bash
+python -m voice2txt.dictate --daemon                  # 后台常驻，默认监听计算器键 XF86Calculator
+python -m voice2txt.dictate --daemon --ptt-key F9     # 自定义按住说快捷键
+python -m voice2txt.dictate --status                  # 查看守护进程状态
+python -m voice2txt.dictate --stop                    # 停止守护进程
+```
+
+- 默认使用 `fun-asr-realtime` + `qwen4-35b-a3b`（`httpx` 长连接复用），直连阿里云不走 VPN 代理。
+- 若使用 `XF86Calculator`，需在 GNOME 中清空系统自带计算器绑定（`gsettings set org.gnome.settings-daemon.plugins.media-keys calculator-static "[]"`）。
 
 ### CLI 模式
 
@@ -165,26 +192,34 @@ voice2txt/
 ├── README.md
 ├── requirements.txt
 ├── start.py              # 推荐入口：启停 WebUI
-├── scripts/              # 平台快捷脚本（可选）
-│   ├── start.ps1         # Windows → 转发 start.py
-│   └── start.sh          # Linux/macOS → 转发 start.py
+├── scripts/              # 平台快捷脚本与桌面启动器
+│   ├── desktop_launcher.py # Ubuntu 桌面启动器（自动启动服务并打开 Chrome 独立窗口）
+│   ├── dictate_toggle.py   # 极速快捷键触发脚本
+│   ├── voice2txt.desktop   # 桌面快捷方式模板
+│   ├── start.ps1           # Windows → 转发 start.py
+│   └── start.sh            # Linux/macOS → 转发 start.py
 └── voice2txt/            # 核心代码
     ├── webui.py          # Gradio WebUI
     ├── cli.py            # 命令行实时识别
-    ├── polish.py         # LLM 润色
+    ├── dictate.py        # 全局按住说听写守护进程（X11 XGrabKey）
+    ├── polish.py         # LLM 润色（httpx 长连接直连）
+    ├── net.py            # 代理屏蔽与直连辅助
+    ├── x11_paste.py      # X11 剪贴板写入与自动粘贴
     └── mic_test.py       # 麦克风测试
 ```
 
-运行时产生的本地文件（已 gitignore）：`.webui.pid`、`webui.log`、`.dashscope_api_key`
+运行时产生的本地文件（已 gitignore）：`.webui.pid`、`webui.log`、`.desktop-launch.lock`、`.dictate.sock`、`.dictate.pid`、`dictate.log`、`.dashscope_api_key`
 
 ## 支持的模型
 
 | 模型 | 说明 |
 |------|------|
-| `fun-asr-realtime` | 默认模型（最新版） |
-| `fun-asr-realtime-2026-02-28` | 2026-02-28 版本快照 |
-| `fun-asr-realtime-2025-11-07` | 2025-11-07 版本快照 |
+| `fun-asr-realtime` | 默认模型，16kHz 单声道；停录尾包延迟低（~0.3s），中英混合表现均衡 |
+| `qwen-audio-3.1-asr-flash-message` | 可选 Qwen ASR 模型；标点与复杂口语表现略优，实时模式开启中间结果 |
+| `fun-asr-realtime-2026-02-28` | `fun-asr-realtime` 2026-02-28 固定快照版 |
 | `paraformer-realtime-v2` | Paraformer v2 模型 |
+
+润色模型默认使用 `qwen4-35b-a3b`（可在界面切换 `qwen-flash`、`deepseek-v4.1-flash`、`qwen3.8-flash`），与 ASR 共用百炼 API Key。
 
 ## License
 

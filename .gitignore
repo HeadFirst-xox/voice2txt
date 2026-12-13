@@ -7,6 +7,10 @@ __pycache__/
 .env.*
 temp_dir/
 .webui.pid
+.desktop-launch.lock
 webui.log
+.dictate.sock
+.dictate.pid
+dictate.log
 .dashscope_api_key
 .claude/
