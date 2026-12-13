@@ -165,6 +165,7 @@ python -m voice2txt.dictate --stop                    # 停止守护进程
 
 - 默认使用 `fun-asr-realtime` + `qwen4-35b-a3b`（`httpx` 长连接复用），直连阿里云不走 VPN 代理。
 - 若使用 `XF86Calculator`，需在 GNOME 中清空系统自带计算器绑定（`gsettings set org.gnome.settings-daemon.plugins.media-keys calculator-static "[]"`）。
+- 开机自启模板位于 `scripts/voice2txt-dictate.service`，复制到 `~/.config/systemd/user/` 后执行 `systemctl --user enable --now voice2txt-dictate.service` 即可随图形桌面自动启动、异常自动拉起。
 
 ### CLI 模式
 

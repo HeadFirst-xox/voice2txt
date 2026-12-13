@@ -1,0 +1,20 @@
+[Unit]
+Description=voice2txt Push-to-Talk Voice Dictation Daemon (XF86Calculator)
+After=graphical-session.target pipewire.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/aex/github/voice2txt
+ExecStart=/home/aex/github/voice2txt/.venv/bin/python -u -m voice2txt.dictate --daemon
+Restart=on-failure
+RestartSec=3
+Nice=5
+Environment=PYTHONUNBUFFERED=1
+Environment=NO_PROXY=dashscope.aliyuncs.com,.aliyuncs.com,127.0.0.1,localhost,::1
+Environment=no_proxy=dashscope.aliyuncs.com,.aliyuncs.com,127.0.0.1,localhost,::1
+StandardOutput=append:/home/aex/github/voice2txt/dictate.log
+StandardError=append:/home/aex/github/voice2txt/dictate.log
+
+[Install]
+WantedBy=graphical-session.target

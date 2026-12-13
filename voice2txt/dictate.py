@@ -51,7 +51,7 @@ TARGET_RATE = 16000
 DEFAULT_ASR_MODEL = "fun-asr-realtime"
 QWEN_ASR_MODEL = "qwen-audio-3.1-asr-flash-message"
 DEFAULT_PTT_KEY = "XF86Calculator"
-MAX_RECORD_SECONDS = 120
+MAX_RECORD_SECONDS = 180
 MIN_HOLD_SECONDS = 0.25
 DEBOUNCE_SECONDS = 0.35
 
@@ -537,7 +537,7 @@ class X11PushToTalkListener:
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, name="x11-ptt-listener", daemon=True)
         self._thread.start()
-        self.ready_event.wait(timeout=3.0)
+        self.ready_event.wait(timeout=18.0)
 
     def _run(self) -> None:
         x11_path = ctypes.util.find_library("X11")
@@ -578,43 +578,62 @@ class X11PushToTalkListener:
         grab_errors: list[int] = []
 
         @err_handler_t
-        def _on_x_error(_dpy, ev_ptr):
-            # XErrorEvent.error_code 位于偏移 32 (64位 Linux) 或通用兜底记录
+        def _on_x_error(_dpy, _ev_ptr):
             grab_errors.append(1)
             return 0
 
         display_name = os.environ.get("DISPLAY", ":0").encode("utf-8")
-        dpy = x11.XOpenDisplay(display_name)
-        if not dpy:
-            self.startup_error = f"无法连接 X11 显示 ({display_name.decode(errors='ignore')})"
-            self.ready_event.set()
-            return
-
-        root = x11.XDefaultRootWindow(dpy)
-        keysym = x11.XStringToKeysym(self.key_name.encode("utf-8"))
-        keycode = x11.XKeysymToKeycode(dpy, keysym) if keysym else 0
-        if not keycode:
-            x11.XCloseDisplay(dpy)
-            self.startup_error = f"无法解析按键 {self.key_name}"
-            self.ready_event.set()
-            return
-
-        # 启用可检测连发：按住按键期间 X11 不再发送伪造的 KeyRelease
-        supported = ctypes.c_int(0)
-        x11.XkbSetDetectableAutoRepeat(dpy, 1, ctypes.byref(supported))
-
-        x11.XSetErrorHandler(_on_x_error)
-        # 兼容 CapsLock (0x2) / NumLock (0x10) 开启与关闭的全部组合
         mod_masks = (0, 0x2, 0x10, 0x12)
-        for mods in mod_masks:
-            x11.XGrabKey(dpy, keycode, mods, root, 0, _GRAB_MODE_ASYNC, _GRAB_MODE_ASYNC)
-        x11.XSync(dpy, 0)
+        dpy = None
+        root = 0
+        keycode = 0
+        supported = ctypes.c_int(0)
 
-        if grab_errors:
-            self.startup_error = f"按键 {self.key_name} (keycode={keycode}) 已被其他程序占用，请确认 GNOME 快捷键已解绑"
+        # 开机登录后 X11 与桌面环境可能尚在初始化，最多重试 15 秒
+        for attempt in range(15):
+            if self.stop_event.is_set():
+                self.ready_event.set()
+                return
+            dpy = x11.XOpenDisplay(display_name)
+            if not dpy:
+                time.sleep(1.0)
+                continue
+
+            root = x11.XDefaultRootWindow(dpy)
+            keysym = x11.XStringToKeysym(self.key_name.encode("utf-8"))
+            keycode = x11.XKeysymToKeycode(dpy, keysym) if keysym else 0
+            if not keycode:
+                x11.XCloseDisplay(dpy)
+                dpy = None
+                time.sleep(1.0)
+                continue
+
+            x11.XkbSetDetectableAutoRepeat(dpy, 1, ctypes.byref(supported))
+            grab_errors.clear()
+            x11.XSetErrorHandler(_on_x_error)
+            for mods in mod_masks:
+                x11.XGrabKey(dpy, keycode, mods, root, 0, _GRAB_MODE_ASYNC, _GRAB_MODE_ASYNC)
+            x11.XSync(dpy, 0)
+
+            if not grab_errors:
+                break
+
+            for mods in mod_masks:
+                x11.XUngrabKey(dpy, keycode, mods, root)
+            x11.XSync(dpy, 0)
+            x11.XCloseDisplay(dpy)
+            dpy = None
+            if attempt == 0:
+                _log(f"等待按键 {self.key_name} 释放并重试绑定...")
+            time.sleep(1.0)
+
+        if not dpy:
+            self.startup_error = (
+                f"无法绑定按键 {self.key_name}（X11 显示 {display_name.decode(errors='ignore')} "
+                f"未就绪或按键被其他程序占用）"
+            )
             _log(f"WARNING: {self.startup_error}")
             self.ready_event.set()
-            x11.XCloseDisplay(dpy)
             return
 
         self.grabbed_keycode = keycode
@@ -714,6 +733,8 @@ def run_daemon(
         ptt_listener.start()
         if ptt_listener.startup_error:
             _notify("⚠️ 听写快捷键绑定失败", ptt_listener.startup_error, 4000, "critical")
+            _cleanup_socket()
+            sys.exit(1)
 
     def _on_signal(signum, _frame):
         _log(f"收到信号 {signum}，正在退出听写守护进程")
